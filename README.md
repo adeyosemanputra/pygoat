@@ -37,9 +37,10 @@ This starts PyGoat, Traefik and everything the labs need.
    docker compose up -d
    ```
    (Older Docker installs use `docker-compose up -d`.)
-3. The first run builds every lab image before the web app starts, which can take 10 minutes or more. Follow the progress with `docker compose logs -f migration`. Later runs reuse the images and start quickly.
+3. The first run builds every lab image before the web app starts, which can take 10 minutes or more. Follow the progress with `docker compose logs -f migration`. Later runs reuse the images and start quickly. A lab image is only rebuilt when that lab's files change.
 4. Open the app at <http://lvh.me:8000> (not `localhost`). Labs are served at `lab-<username>-<lab>.lvh.me` and are only accessible to the user who started them, which requires the login cookie to be shared across `*.lvh.me`.
 5. Stop everything with `docker compose down`.
+6. To update PyGoat, run `git pull` and then `docker compose up -d --build`. Labs whose files changed are rebuilt on startup, or the next time you start them.
 
 > The `pygoat/pygoat` image on Docker Hub is the old v2 release and does not include the v3 labs. Use Docker Compose instead.
 

@@ -246,12 +246,63 @@ def _resolve_build_path(build_location: str) -> str:
     return build_path
 
 
+# Image label holding the hash of the build directory the image was built from
+LAB_BUILD_HASH_LABEL = "pygoat.build-hash"
+
+
+def _build_context_hash(build_path: str) -> str:
+    """Hash every file under a lab's build directory (names and contents)."""
+    digest = hashlib.sha256()
+    for root, dirs, files in os.walk(build_path):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        for name in sorted(files):
+            if name.endswith(".pyc"):
+                continue
+            path = os.path.join(root, name)
+            digest.update(os.path.relpath(path, build_path).replace(os.sep, "/").encode())
+            digest.update(b"\0")
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    digest.update(chunk)
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def _ensure_image_built(client, image: str, build_location: str):
+    """
+    Return (image, built). The lab image is built if it's missing or was
+    built from different files than its build directory has now, for
+    example after a git pull.
+    """
     try:
-        client.images.get(image)
+        existing = client.images.get(image)
     except docker.errors.ImageNotFound:
+        existing = None
+
+    try:
         build_path = _resolve_build_path(build_location)
-        client.images.build(path=build_path, tag=image, rm=True, forcerm=True)
+    except ValueError:
+        if existing is not None:
+            return existing, False  # nothing to rebuild from, keep using it
+        raise
+
+    build_hash = _build_context_hash(build_path)
+    if existing is not None and (existing.labels or {}).get(LAB_BUILD_HASH_LABEL) == build_hash:
+        return existing, False
+
+    client.images.build(
+        path=build_path, tag=image, rm=True, forcerm=True,
+        labels={LAB_BUILD_HASH_LABEL: build_hash},
+    )
+    return client.images.get(image), True
+
+
+def _is_outdated_stopped_container(container, image) -> bool:
+    """True for a stopped lab container that was created from an older image."""
+    if container is None or image is None or container.status == 'running':
+        return False
+    image_id = container.attrs.get('Image')
+    return bool(image_id) and image_id != image.id
 
 
 def _copy_common_css(container):
@@ -375,14 +426,19 @@ def start_lab(request, lab_image_name):
 
     try:
         container = _get_container_or_none(client, container_name)
-        if container is None:
+        image = None
+        if container is None or container.status != 'running':
             # Can take minutes; done before taking the per-user lock
-            _ensure_image_built(client, safe_image, build_location)
+            image, _ = _ensure_image_built(client, safe_image, build_location)
 
         created = False
         with _user_lab_lock(username):
             # Re-read: a parallel request may have created/started it meanwhile
             container = _get_container_or_none(client, container_name)
+            if _is_outdated_stopped_container(container, image):
+                # Replace it with a fresh container from the current image
+                container.remove(force=True)
+                container = None
             if container is None or container.status != 'running':
                 try:
                     running_others = [
