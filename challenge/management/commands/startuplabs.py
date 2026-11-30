@@ -1,10 +1,10 @@
 import os
 
-from django.conf import settings
 from django.core.management.base import BaseCommand
 import docker
 
 from challenge.models import Lab
+from challenge.views import _ensure_image_built
 
 
 class Command(BaseCommand):
@@ -37,25 +37,16 @@ class Command(BaseCommand):
 				self.stderr.write(self.style.WARNING("Skipping invalid lab entry without name/build_location."))
 				continue
 
+			# Builds the image if it's missing or its lab files changed
+			self.stdout.write(f"Checking image '{image}'...")
 			try:
-				client.images.get(image)
-				self.stdout.write(f"Image '{image}' already exists. Skipping build.")
-				continue
-			except docker.errors.ImageNotFound:
-				pass
-			except Exception as exc:
-				self.stderr.write(self.style.ERROR(f"Failed to check image '{image}': {exc}"))
-				continue
-
-			build_path = os.path.join(settings.BASE_DIR, build_location)
-			if not os.path.exists(build_path):
-				self.stderr.write(self.style.ERROR(f"Build path not found for '{image}': {build_path}"))
-				continue
-
-			self.stdout.write(f"Building image '{image}' from {build_path}...")
-			try:
-				client.images.build(path=build_path, tag=image)
-				self.stdout.write(self.style.SUCCESS(f"Built image '{image}' successfully."))
+				_, built = _ensure_image_built(client, image, build_location)
 			except Exception as exc:
 				self.stderr.write(self.style.ERROR(f"Failed to build image '{image}': {exc}"))
+				continue
+
+			if built:
+				self.stdout.write(self.style.SUCCESS(f"Built image '{image}' successfully."))
+			else:
+				self.stdout.write(f"Image '{image}' is up to date. Skipping build.")
 

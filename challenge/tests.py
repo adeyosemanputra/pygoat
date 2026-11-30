@@ -1,15 +1,25 @@
+import io
 import json
 import os
+import tempfile
 import threading
 import time
 from unittest.mock import MagicMock, patch
 
 import docker
 from django.contrib.auth.models import User
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 
 from challenge.models import Challenge, Lab, UserChallenge
-from challenge.views import _ensure_image_built, _resolve_build_path, _user_lab_lock, wait_for_health
+from challenge.views import (
+    LAB_BUILD_HASH_LABEL,
+    _build_context_hash,
+    _ensure_image_built,
+    _resolve_build_path,
+    _user_lab_lock,
+    wait_for_health,
+)
 
 
 class DoItFastDockerTests(TestCase):
@@ -150,7 +160,7 @@ class LabContainerTests(TestCase):
 
     def test_build_removes_intermediate_containers(self):
         client = MagicMock()
-        client.images.get.side_effect = docker.errors.ImageNotFound("x")
+        client.images.get.side_effect = [docker.errors.ImageNotFound("x"), MagicMock()]
         _ensure_image_built(client, "xss_lab", "dockerized_labs/xss_lab")
         kwargs = client.images.build.call_args.kwargs
         self.assertTrue(kwargs["rm"])
@@ -248,3 +258,164 @@ class LabQuotaTests(TestCase):
             self._container("lab-carol-sql_injection_lab", "running")
         ]
         self.assertEqual(self.client.get("/challenge/start-lab/xss_lab/").status_code, 429)
+
+
+def _image(build_hash=None, image_id="sha256:current"):
+    image = MagicMock()
+    image.id = image_id
+    image.labels = {LAB_BUILD_HASH_LABEL: build_hash} if build_hash else {}
+    return image
+
+
+XSS_LAB = "dockerized_labs/xss_lab"
+
+
+class LabImageRebuildTests(TestCase):
+    def test_build_hash_changes_when_lab_files_change(self):
+        with tempfile.TemporaryDirectory() as lab_dir:
+            with open(os.path.join(lab_dir, "app.py"), "w") as fh:
+                fh.write("print('v1')")
+            first = _build_context_hash(lab_dir)
+            self.assertEqual(first, _build_context_hash(lab_dir))
+            with open(os.path.join(lab_dir, "app.py"), "w") as fh:
+                fh.write("print('v2')")
+            self.assertNotEqual(first, _build_context_hash(lab_dir))
+
+    def test_build_hash_ignores_python_cache(self):
+        with tempfile.TemporaryDirectory() as lab_dir:
+            with open(os.path.join(lab_dir, "app.py"), "w") as fh:
+                fh.write("print('v1')")
+            before = _build_context_hash(lab_dir)
+            os.mkdir(os.path.join(lab_dir, "__pycache__"))
+            with open(os.path.join(lab_dir, "__pycache__", "app.cpython-311.pyc"), "wb") as fh:
+                fh.write(b"\x00")
+            self.assertEqual(before, _build_context_hash(lab_dir))
+
+    def test_missing_image_is_built_with_hash_label(self):
+        client = MagicMock()
+        client.images.get.side_effect = [docker.errors.ImageNotFound("x"), _image()]
+        _, built = _ensure_image_built(client, "xss_lab", XSS_LAB)
+        self.assertTrue(built)
+        labels = client.images.build.call_args.kwargs["labels"]
+        self.assertEqual(labels, {LAB_BUILD_HASH_LABEL: _build_context_hash(_resolve_build_path(XSS_LAB))})
+
+    def test_up_to_date_image_is_not_rebuilt(self):
+        client = MagicMock()
+        current = _image(_build_context_hash(_resolve_build_path(XSS_LAB)))
+        client.images.get.return_value = current
+        image, built = _ensure_image_built(client, "xss_lab", XSS_LAB)
+        self.assertIs(image, current)
+        self.assertFalse(built)
+        client.images.build.assert_not_called()
+
+    def test_image_from_older_lab_files_is_rebuilt(self):
+        client = MagicMock()
+        client.images.get.return_value = _image("hash-of-older-files")
+        _, built = _ensure_image_built(client, "xss_lab", XSS_LAB)
+        self.assertTrue(built)
+        kwargs = client.images.build.call_args.kwargs
+        self.assertEqual(kwargs["tag"], "xss_lab")
+        self.assertTrue(kwargs["rm"])
+        self.assertTrue(kwargs["forcerm"])
+
+    def test_image_built_before_hash_labels_is_rebuilt(self):
+        client = MagicMock()
+        client.images.get.return_value = _image()  # no hash label at all
+        _, built = _ensure_image_built(client, "xss_lab", XSS_LAB)
+        self.assertTrue(built)
+        client.images.build.assert_called_once()
+
+    def test_existing_image_is_kept_when_lab_files_are_unavailable(self):
+        client = MagicMock()
+        existing = _image("whatever")
+        client.images.get.return_value = existing
+        image, built = _ensure_image_built(client, "custom_lab", "/not/a/lab/dir")
+        self.assertIs(image, existing)
+        self.assertFalse(built)
+        client.images.build.assert_not_called()
+
+
+class StartLabImageRefreshTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("erin", password="pw")
+        self.client.force_login(self.user)
+        Lab.objects.create(name="xss_lab", build_location=XSS_LAB, port=5006)
+        self.current = _image(_build_context_hash(_resolve_build_path(XSS_LAB)), "sha256:current")
+
+    def _stopped_container(self, image_id):
+        container = MagicMock()
+        container.name, container.status = "lab-erin-xss_lab", "exited"
+        container.attrs = {"Image": image_id, "State": {"Health": {"Status": "healthy"}}}
+        return container
+
+    @patch("challenge.views.check_traefik_reachable", return_value=True)
+    @patch("challenge.views.get_docker_client")
+    def test_stopped_lab_from_outdated_image_is_replaced(self, get_client, _traefik):
+        client = get_client.return_value
+        client.images.get.return_value = self.current
+        old = self._stopped_container("sha256:older-build")
+        client.containers.get.return_value = old
+        client.containers.list.return_value = [old]
+        new = client.containers.create.return_value
+        new.attrs = {"State": {"Health": {"Status": "healthy"}}}
+        resp = self.client.get("/challenge/start-lab/xss_lab/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()["status"], "created")
+        old.remove.assert_called_once_with(force=True)
+        old.start.assert_not_called()
+        client.containers.create.assert_called_once()
+
+    @patch("challenge.views.check_traefik_reachable", return_value=True)
+    @patch("challenge.views.get_docker_client")
+    def test_stopped_lab_from_current_image_is_restarted(self, get_client, _traefik):
+        client = get_client.return_value
+        client.images.get.return_value = self.current
+        existing = self._stopped_container("sha256:current")
+        client.containers.get.return_value = existing
+        client.containers.list.return_value = [existing]
+        resp = self.client.get("/challenge/start-lab/xss_lab/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()["status"], "ready")
+        existing.start.assert_called_once()
+        existing.remove.assert_not_called()
+        client.containers.create.assert_not_called()
+        client.images.build.assert_not_called()
+
+    @patch("challenge.views.check_traefik_reachable", return_value=True)
+    @patch("challenge.views.get_docker_client")
+    def test_running_lab_is_left_alone(self, get_client, _traefik):
+        client = get_client.return_value
+        running = self._stopped_container("sha256:older-build")
+        running.status = "running"
+        client.containers.get.return_value = running
+        resp = self.client.get("/challenge/start-lab/xss_lab/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        running.remove.assert_not_called()
+        client.images.build.assert_not_called()
+
+
+@patch.dict(os.environ, {"PREBUILD_LABS_ON_STARTUP": "true"})
+class StartupLabsCommandTests(TestCase):
+    def setUp(self):
+        Lab.objects.create(name="xss_lab", build_location=XSS_LAB, port=5006)
+
+    def _run(self, client):
+        out = io.StringIO()
+        with patch("challenge.management.commands.startuplabs.docker.from_env", return_value=client):
+            call_command("startuplabs", stdout=out, stderr=io.StringIO())
+        return out.getvalue()
+
+    def test_outdated_image_is_rebuilt_on_startup(self):
+        client = MagicMock()
+        client.images.get.return_value = _image("hash-of-older-files")
+        output = self._run(client)
+        client.images.build.assert_called_once()
+        self.assertTrue(client.images.build.call_args.kwargs["rm"])
+        self.assertIn("Built image 'xss_lab'", output)
+
+    def test_up_to_date_image_is_skipped_on_startup(self):
+        client = MagicMock()
+        client.images.get.return_value = _image(_build_context_hash(_resolve_build_path(XSS_LAB)))
+        output = self._run(client)
+        client.images.build.assert_not_called()
+        self.assertIn("is up to date", output)
