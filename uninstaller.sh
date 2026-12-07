@@ -11,8 +11,14 @@ HIGHLIGHT_CYAN='\e[104m\e[1m'
 HIGHLIGHT_END='\e[0m'
 
 
-# Check if the script is being run as root!
 init(){
+  local script_path
+  script_path=$(realpath -- "${BASH_SOURCE[0]}") || exit 1
+  if [[ "$(pwd -P)" != "${script_path%/*}" || ! -f pygoat/settings.py || ! -f requirements.txt ]]; then
+    echo "Run this uninstaller from the PyGoat checkout root." >&2
+    exit 1
+  fi
+
   if [[ $EUID -ne 0 ]]; then
     echo "$RED[!] This script must be run as root!" 1>&2
     exit -1
@@ -59,7 +65,7 @@ uninstall_pygoat(){
   read -p "Would you like to remove all pygoat directories and files? (y/N) " user_choice
   if [ "$user_choice" == 'y' ] || [ "$user_choice" == 'Y' ]; then
     echo -e "$HIGHLIGHT_PINK All pygoat Files and Directories will be deleted $HIGHLIGHT_END"
-    curr_folder=$(pwd)
+    curr_folder=$(pwd -P)
     read -p "Remove $curr_folder? (y/N) " user_choice
     if [ "$user_choice" == 'y' ] || [ "$user_choice" == 'Y' ]; then
       rm -rfv "$curr_folder"
