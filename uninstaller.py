@@ -4,6 +4,7 @@ import os
 import platform
 import subprocess
 import sys
+from pathlib import Path
 from shutil import rmtree, which
 
 import colorama
@@ -128,6 +129,14 @@ def remove_pygoat():
 
 
 def main():
+    checkout = Path(__file__).resolve().parent
+    if (
+        Path.cwd().resolve() != checkout
+        or not (checkout / "pygoat" / "settings.py").is_file()
+        or not (checkout / "requirements.txt").is_file()
+    ):
+        sys.exit("Run this uninstaller from the PyGoat checkout root.")
+
     colorama.init()
 
     # Check if program is being run as admin

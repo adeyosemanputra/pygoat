@@ -191,6 +191,8 @@ docker compose up --build
 
 ## Uninstallation
 
+Run the uninstaller from the root of the PyGoat checkout you want to remove.
+
 ### On Debian/Ubuntu Based Systems
 - On Debian/Ubuntu based systems, you can use the `uninstaller.sh` script to uninstall `pygoat` along with all it's dependencies.
 - To uninstall `pygoat`, simply run:
