@@ -1,8 +1,12 @@
+from unittest.mock import patch
+import json
 from django.apps import apps
 from django.contrib.auth.models import User
-from django.test import TestCase, override_settings
+from django.db import OperationalError
+from django.test import RequestFactory, TestCase, override_settings
 
 from challenge.models import Lab
+from introduction.views import healthz
 
 
 @override_settings(LAB_DOMAIN="lvh.me")
@@ -81,3 +85,32 @@ class LegacyIntegratedLabCleanupTests(TestCase):
     def test_removed_csrf_model_is_not_registered(self):
         model_names = {model.__name__ for model in apps.get_models()}
         self.assertNotIn("CSRF_user_tbl", model_names)
+
+
+class HealthCheckTests(TestCase):
+    def test_healthz_endpoint_healthy(self):
+        resp = self.client.get("/healthz")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok", "database": "connected"})
+
+    def test_healthz_endpoint_with_trailing_slash(self):
+        resp = self.client.get("/healthz/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok", "database": "connected"})
+
+    def test_health_endpoint_alias(self):
+        resp = self.client.get("/health")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok", "database": "connected"})
+
+    @patch("introduction.views.connection.cursor")
+    def test_healthz_database_error_returns_503(self, mock_cursor):
+        mock_cursor.side_effect = OperationalError("Database connection lost")
+        request = RequestFactory().get("/healthz")
+        resp = healthz(request)
+        self.assertEqual(resp.status_code, 503)
+        data = json.loads(resp.content.decode("utf-8"))
+        self.assertEqual(data["status"], "unhealthy")
+        self.assertEqual(data["database"], "error")
+        self.assertIn("Database connection lost", data["error"])
+

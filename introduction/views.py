@@ -5,7 +5,8 @@ from functools import wraps
 from django.contrib import messages
 from django.contrib.auth import login
 from django.conf import settings
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.db import connection
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.csrf import csrf_exempt
 
@@ -332,4 +333,19 @@ def software_and_data_integrity_failure(request):
         return render(
             request, "Lab_2021/A8_software_and_data_integrity_failure/desc.html"
         )
+
+
+def healthz(request):
+    """Health check endpoint that verifies application and database connectivity."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1;")
+            cursor.fetchone()
+        return JsonResponse({"status": "ok", "database": "connected"}, status=200)
+    except Exception as e:
+        return JsonResponse(
+            {"status": "unhealthy", "database": "error", "error": str(e)},
+            status=503,
+        )
+
 

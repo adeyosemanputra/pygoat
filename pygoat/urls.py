@@ -22,6 +22,10 @@ from introduction import views as v
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("healthz/", v.healthz, name="healthz-root"),
+    path("healthz", v.healthz),
+    path("health/", v.healthz, name="health-root"),
+    path("health", v.healthz),
     path("", include("introduction.urls")),
     path("", include("django.contrib.auth.urls")),
     path("register", v.register, name="Registration"),
