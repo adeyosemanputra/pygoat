@@ -1,0 +1,31 @@
+name: Run Bandit on Python
+
+on:
+  workflow_dispatch:
+
+jobs:
+ sast_scan:
+   name: Run Bandit Scan
+   runs-on: ubuntu-latest
+
+   steps:
+   - name: Checkout code
+     uses: actions/checkout@v4
+
+   - name: Set up Python
+     uses: actions/setup-python@v2
+     with:
+       python-version: 3.11
+
+   - name: Install Bandit
+     run: pip install bandit
+
+   - name: Run Bandit Scan
+     run: bandit -lll -iii -r . -f html -o bandit-report.html
+
+   - name: Upload Artifact
+     uses: actions/upload-artifact@v4
+     if: always()
+     with:
+      name: bandit-findings
+      path: bandit-report.html
