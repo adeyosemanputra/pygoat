@@ -8,7 +8,17 @@ This lab demonstrates a dependency attack vulnerability in a Flask application.
 
 ## Installation
 
-### Using Docker (Recommended)
+This lab can be launched either through the main PyGoat platform or standalone.
+
+### Running Through the Main PyGoat Platform (Recommended)
+
+When launched through the main PyGoat application, the platform automatically copies the shared stylesheet (`introduction/static/css/common_lab.css`) into the lab container at startup.
+
+### Standalone Execution
+
+> **Note:** When running this lab standalone (outside the main PyGoat platform), the lab's own Docker configuration does not automatically include or mount the shared `common_lab.css` stylesheet (`static/common_lab.css`).
+
+#### Using Docker
 
 1. Build and run using Docker Compose:
 ```bash
@@ -17,7 +27,7 @@ docker-compose up --build
 
 2. Access the lab at http://127.0.0.1:5020
 
-### Manual Setup
+#### Manual Setup
 
 1. Create a virtual environment:
 ```bash
