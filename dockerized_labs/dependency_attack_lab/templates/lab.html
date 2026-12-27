@@ -252,7 +252,8 @@
             const data = await response.json();
             
             const resultDiv = document.getElementById('package-result');
-            const statusClass = data.status === 'trusted' ? 'status-trusted' : 'status-untrusted';
+            const statusClass = data.status === 'trusted' ? 'status-trusted' :
+                                data.status === 'not-installed' ? 'status-not-installed' : 'status-untrusted';
             
             resultDiv.innerHTML = `
                 <div class="section result-section slide-in">
@@ -268,8 +269,10 @@
             
             if (data.status === 'untrusted') {
                 addActivityLog(`⚠️ Package flagged as UNTRUSTED: ${data.package}`, 'warning');
+            } else if (data.status === 'not-installed') {
+                addActivityLog(`ℹ️ Package is not installed: ${data.package}`, 'info');
             } else {
-                addActivityLog(`✓ Package check completed: ${data.status}`, 'warning');
+                addActivityLog(`✓ Package check completed: ${data.status}`, 'success');
             }
             
         } catch (error) {
