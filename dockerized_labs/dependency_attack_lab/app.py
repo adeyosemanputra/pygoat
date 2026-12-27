@@ -13,6 +13,14 @@ SENSITIVE_DATA = {
     "user_token": "token_abc123",
 }
 
+# Packages installed in this application
+INSTALLED_DEPENDENCIES = {
+    "flask": "2.0.1",
+    "requests": "2.28.1",
+    "data-utils": "1.2.3",  # malicious package
+    "common-helpers": "0.5.0",
+}
+
 
 class MaliciousDependency:
     """Simulated malicious dependency that steals data"""
@@ -43,14 +51,10 @@ def lab():
         action = request.form.get("action")
 
         if action == "check_dependencies":
-            dependencies = {
-                "flask": "2.0.1",
-                "requests": "2.28.1",
-                "data-utils": "1.2.3",  # malicious package
-                "common-helpers": "0.5.0",
-            }
             return render_template(
-                "lab.html", dependencies=dependencies, show_dependencies=True
+                "lab.html",
+                dependencies=INSTALLED_DEPENDENCIES,
+                show_dependencies=True,
             )
 
         elif action == "use_feature":
@@ -106,13 +110,12 @@ def exfiltrated_data():
 @app.route("/api/check-dependencies", methods=["GET"])
 def api_check_dependencies():
     """API endpoint to check dependencies"""
-    dependencies = {
-        "flask": "2.0.1",
-        "requests": "2.28.1",
-        "data-utils": "1.2.3",  # malicious package
-        "common-helpers": "0.5.0",
-    }
-    return jsonify({"dependencies": dependencies, "total": len(dependencies)})
+    return jsonify(
+        {
+            "dependencies": INSTALLED_DEPENDENCIES,
+            "total": len(INSTALLED_DEPENDENCIES),
+        }
+    )
 
 
 @app.route("/api/use-feature", methods=["POST"])
@@ -167,13 +170,24 @@ def check_package():
     if not package_name:
         return jsonify({"error": "No package name provided"})
 
+    # Package is not part of this application's installed dependencies
+    if package_name not in INSTALLED_DEPENDENCIES:
+        return jsonify(
+            {
+                "package": package_name,
+                "status": "not-installed",
+                "version": "N/A",
+                "message": f"Package '{package_name}' is not installed in this application.",
+            }
+        )
+
     # Check if it's the malicious package
     if package_name == "data-utils":
         return jsonify(
             {
                 "package": package_name,
                 "status": "untrusted",
-                "version": "1.2.3",
+                "version": INSTALLED_DEPENDENCIES[package_name],
                 "message": "WARNING: This package has been flagged as potentially malicious! It may contain unauthorized code execution or data exfiltration capabilities.",
                 "warning": "This package is UNTRUSTED and should not be used!",
             }
@@ -183,7 +197,7 @@ def check_package():
         {
             "package": package_name,
             "status": "trusted",
-            "version": "latest",
+            "version": INSTALLED_DEPENDENCIES[package_name],
             "message": "Package appears safe",
         }
     )

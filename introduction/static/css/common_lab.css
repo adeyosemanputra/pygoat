@@ -931,6 +931,10 @@ button:disabled {
     color: #dc3545;
 }
 
+.status-not-installed {
+    color: #6c757d;
+}
+
 /* Navigation buttons styled as buttons */
 .nav-button {
     display: inline-block;
