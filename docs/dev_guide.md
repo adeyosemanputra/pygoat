@@ -14,7 +14,7 @@ PyGoat is an intentionally vulnerable web application written using the Python-D
 
 ### Django Folder Structure
 
-The `pygoat` folder is the main folder that contains the Django Project. The project has 2 apps - `introduction` and `pygoat`, and both of them have their own folders. Apart from them there's another folder - `Solutions` which contains solutions to all scenarios. 
+The `pygoat` folder is the main folder that contains the Django Project. The project contains the `introduction` Django application and the `pygoat` folder, which contains the main Django project configuration. Apart from them there's another folder - `Solutions` which contains solutions to all scenarios. 
 
 * The Inroduction folder contains the main workings of the project and consists of HTML templates, CSS files, and Python code that forms the backend of the application
 * The pygoat folder is the Django default folder and it contains all important settings/configurations essential to running the apps. 
@@ -158,7 +158,7 @@ What this achieves in this case, is -
 
 ## Understanding request authentication
 
-To ensure every page is rendered to an authenticated user, all functions in `views.py` begin with an authentication check that looks something like
+To ensure that only authenticated users can access protected pages, views in `views.py` should include appropriate authentication checks. Django also provides the `@login_required` decorator for this purpose.
 
 ```python3
 if request.user.is_authenticated:
@@ -202,6 +202,6 @@ Let's take an example from a code snippet from `pygoat/pygoat/urls.py`
 
 There are a few lines in urls.py that do not look like these. They're for special purposes like implementing django-allAuth and other features
 
-If theres any doubt or issue feel free to raise an Issue, or correct an existing issue and send PR. Feel free to join the [PyGoat Devs channel](https://t.me/+WpqLBwviT00xZDI1) on telegram
+If you have any questions or encounter an issue, feel free to raise a new issue or contribute by fixing an existing one and submitting a pull request. Feel free to join the [PyGoat Devs channel](https://t.me/+WpqLBwviT00xZDI1) on telegram
 
 Happy Coding!
