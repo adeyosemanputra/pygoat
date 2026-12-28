@@ -207,6 +207,7 @@ class LabQuotaTests(TestCase):
         self.user = User.objects.create_user("carol", password="pw")
         self.client.force_login(self.user)
         Lab.objects.create(name="xss_lab", build_location="dockerized_labs/xss_lab", port=5006)
+        Lab.objects.create(name="sql_injection_lab", build_location="dockerized_labs/sql_injection_lab", port=5007)
 
     def _container(self, name, status):
         c = MagicMock()
@@ -248,3 +249,62 @@ class LabQuotaTests(TestCase):
             self._container("lab-carol-sql_injection_lab", "running")
         ]
         self.assertEqual(self.client.get("/challenge/start-lab/xss_lab/").status_code, 429)
+
+
+class LabUserIsolationTests(TestCase):
+    """
+    A username may itself contain "-" (Django allows it at registration), so
+    "lab-alice-" is also a name prefix of "lab-alice-bob-xss_lab", which
+    belongs to user "alice-bob". The lab endpoints must only ever touch the
+    requesting user's own containers.
+    """
+
+    def setUp(self):
+        self.alice = User.objects.create_user("alice", password="pw")
+        self.alice_bob = User.objects.create_user("alice-bob", password="pw")
+        Lab.objects.create(name="xss_lab", build_location="dockerized_labs/xss_lab", port=5000)
+
+    def _set_containers(self, get_client, names):
+        containers = []
+        for cname in names:
+            c = MagicMock(status="running")
+            c.name = cname
+            containers.append(c)
+        get_client.return_value.containers.list.return_value = containers
+        return containers
+
+    @patch("challenge.views.get_docker_client")
+    def test_stop_all_spares_other_users_containers(self, get_client):
+        foreign = self._set_containers(get_client, ["lab-alice-bob-xss_lab"])[0]
+        self.client.force_login(self.alice)
+        resp = self.client.post("/challenge/stop-labs/")
+        self.assertEqual(resp.json()["count"], 0)
+        foreign.stop.assert_not_called()
+        foreign.remove.assert_not_called()
+
+    @patch("challenge.views.get_docker_client")
+    def test_stop_all_still_removes_own_containers(self, get_client):
+        own, other = self._set_containers(
+            get_client, ["lab-alice-bob-xss_lab", "lab-bob-xss_lab"]
+        )
+        self.client.force_login(self.alice_bob)
+        resp = self.client.post("/challenge/stop-labs/")
+        self.assertEqual(resp.json()["count"], 1)
+        own.remove.assert_called_once()
+        other.remove.assert_not_called()
+
+    @patch("challenge.views.get_docker_client")
+    def test_list_labs_hides_other_users_containers(self, get_client):
+        self._set_containers(get_client, ["lab-alice-bob-xss_lab", "lab-bob-xss_lab"])
+        self.client.force_login(self.alice)
+        resp = self.client.get("/challenge/list-labs/")
+        self.assertEqual(resp.json()["labs"], [])
+
+    @patch("challenge.views.get_docker_client")
+    def test_targeted_stop_cannot_reach_other_users_container(self, get_client):
+        foreign = self._set_containers(get_client, ["lab-alice-bob-xss_lab"])[0]
+        self.client.force_login(self.alice)
+        resp = self.client.post("/challenge/stop-lab/bob-xss_lab/")
+        self.assertEqual(resp.status_code, 404)
+        foreign.stop.assert_not_called()
+        foreign.remove.assert_not_called()
