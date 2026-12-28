@@ -302,10 +302,24 @@ def _user_lab_lock(username: str):
 
 
 def _get_user_containers(client, username: str):
+    """
+    Containers owned by this user. A username may itself contain "-", so the
+    name prefix alone is ambiguous: "lab-alice-" also matches
+    "lab-alice-bob-xss_lab", which belongs to "alice-bob". Require the rest of
+    the name to be a known lab, the same way traefik_auth_verify does.
+    """
     safe_username = _sanitize_username(username)
     container_prefix = f"lab-{safe_username}-"
+    known_labs = {
+        _sanitize_image_name(name)
+        for name in Lab.objects.values_list("name", flat=True)
+    }
     containers = client.containers.list(all=True)
-    return [c for c in containers if c.name.startswith(container_prefix)]
+    return [
+        c for c in containers
+        if c.name.startswith(container_prefix)
+        and c.name[len(container_prefix):] in known_labs
+    ]
 
 def _discard_container(container, remove):
     if remove:
