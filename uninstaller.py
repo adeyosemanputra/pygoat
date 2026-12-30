@@ -41,7 +41,7 @@ def uninstall_pip_packages():
 
     try:
         # It is important to upgrade pip first to avoid environment errors
-        if platform.system != "Windows":
+        if platform.system() != "Windows":
             pip_v = "pip3" if (which("pip3") is not None) else "pip"
             subprocess.run(
                 [pip_v, "install", "--upgrade", "pip"],
